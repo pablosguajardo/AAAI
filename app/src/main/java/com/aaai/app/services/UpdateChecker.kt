@@ -26,7 +26,9 @@ class UpdateChecker(private val context: Context) {
         private const val TAG = "com.aaai.app-UpdateChecker"
 
         /** Repository whose releases are used to update this app. */
-        const val UPDATE_REPO = "pablosguajardo/AAAI"
+        // PSG TODO(PRUEBAS): apuntando al repo Beta mientras se prueba. Al terminar, volver al real:
+        //   const val UPDATE_REPO = "pablosguajardo/AAAI"
+        const val UPDATE_REPO = "pablosguajardo/AAAI-Beta"
 
         /** After this many days with a newer release available, updating becomes mandatory. */
         const val MAX_DAYS_WITHOUT_UPDATE = 15
@@ -52,6 +54,22 @@ class UpdateChecker(private val context: Context) {
         }
     }
 
+    /**
+     * Installed version: BuildConfig.VERSION_NAME, or the release tag stamped into this APK's manifest
+     * by the Android Auto copy pipeline when that is newer (the stamped tag is what was really installed,
+     * even if the published APK was built with an older versionName).
+     */
+    private fun installedVersion(): String {
+        val stamped = try {
+            context.packageManager
+                .getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+                .metaData?.getString(com.aaai.app.utils.ApkPackageRenamer.META_CATALOG_VERSION)
+                ?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) { null }
+        return if (stamped != null && compareVersions(stamped, BuildConfig.VERSION_NAME) > 0) stamped
+        else BuildConfig.VERSION_NAME
+    }
+
     /** Milliseconds until the menu button may query GitHub again. 0 means the next press will query. */
     fun manualCooldownRemainingMs(): Long =
         GitHubReleaseService(context).cacheRemainingMs(UPDATE_REPO, "manual", MANUAL_CHECK_INTERVAL_MS)
@@ -62,6 +80,26 @@ class UpdateChecker(private val context: Context) {
      */
     var lastError: String? = null
         private set
+
+    /**
+     * Latest non-prerelease AAAI release, even if it is the installed version. Used to build the
+     * Android Auto copy. Null if GitHub is unreachable or no release has an APK.
+     */
+    suspend fun latest(): UpdateInfo? {
+        lastError = null
+        return try {
+            val service = GitHubReleaseService(context)
+            val latest = service.getReleases(UPDATE_REPO)
+                .filter { !it.prerelease }
+                .maxWithOrNull { a, b -> compareVersions(a.tag, b.tag) } ?: return null
+            val asset = latest.bestAsset() ?: return null
+            UpdateInfo(tag = latest.tag, assetUrl = asset.downloadUrl, daysSincePublished = 0, mandatory = false)
+        } catch (e: Exception) {
+            Log.w(TAG, "Latest release lookup failed: ${e.message}")
+            lastError = NetworkErrors.describe(e)
+            null
+        }
+    }
 
     /**
      * Returns info about a newer release, or null if up to date / the check failed (see [lastError]).
@@ -80,7 +118,8 @@ class UpdateChecker(private val context: Context) {
             }.filter { !it.prerelease }
             lastError = service.lastWarning
             // Newest by version number (not only by date)
-            val newer = releases.filter { compareVersions(it.tag, BuildConfig.VERSION_NAME) > 0 }
+            val installed = installedVersion()
+            val newer = releases.filter { compareVersions(it.tag, installed) > 0 }
             val latest = newer.maxWithOrNull { a, b -> compareVersions(a.tag, b.tag) } ?: return null
             val asset = latest.bestAsset() ?: return null
 

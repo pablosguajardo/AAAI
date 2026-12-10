@@ -20,6 +20,10 @@
         android:title="🔔 Android Auto alerts"/>
 
     <item
+        android:id="@+id/enable_aa"
+        android:title="🚗 Enable Android Auto version"/>
+
+    <item
         android:id="@+id/check_update"
         android:title="Check for updates"/>
 

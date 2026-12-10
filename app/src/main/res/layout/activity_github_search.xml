@@ -121,6 +121,20 @@
         android:gravity="center_vertical"
         android:background="?android:attr/colorBackground">
 
+        <!-- "With APK" filter: checked (default) = installable apps; unchecked = apps without APK ("Req APK").
+             Only visible for the AA and Android groups. -->
+        <CheckBox
+            android:id="@+id/cbWithApk"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="APK"
+            android:textSize="12sp"
+            android:checked="true"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:paddingEnd="6dp"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

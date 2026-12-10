@@ -23,6 +23,8 @@ data class GithubRepo(
     val appAction: String? = null,       // "g"=game "n"=nav "w"=webview etc.
     val appName: String? = null,         // display name from catalog
     val isVerified: Boolean = false,
+    /** false = the repo has no APK in its releases (list shows "Req APK" instead of "Install"). */
+    val hasApk: Boolean = true,
     // Runtime state (computed by the app, not stored in DB)
     val isInstalled: Boolean = false,
     val installedVersion: String? = null,

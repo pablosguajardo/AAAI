@@ -102,6 +102,7 @@
 
         <!-- Divider -->
         <View
+            android:id="@+id/dividerInstallOptions"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="#333333"
@@ -109,6 +110,7 @@
 
         <!-- AutoMode label -->
         <TextView
+            android:id="@+id/tvSigningLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Signing mode:"

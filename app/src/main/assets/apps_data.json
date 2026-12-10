@@ -176,7 +176,7 @@
         {
             "appId": "",
             "appName": "AAGearUP",
-            "packageName": "dev.lsprobe.AAGearUP",
+            "packageName": "com.ls.drive",
             "iconUrl": "",
             "sourceType": "GITHUB_RELEASE",
             "category": "MULTIMEDIA",
@@ -194,7 +194,7 @@
         {
             "appId": "",
             "appName": "AAMotoMic AA Moto Mic",
-            "packageName": "com.moster67.AAMotoMic",
+            "packageName": "com.tillekesoft.aamotomic",
             "iconUrl": "",
             "sourceType": "GITHUB_RELEASE",
             "category": "UTILITIES",
@@ -241,7 +241,7 @@
         {
             "appId": "Meld",
             "appName": "Meld",
-            "packageName": "com.metrolist.music",
+            "packageName": "com.meld.app",
             "iconUrl": "https://raw.githubusercontent.com/FrancescoGrazioso/Meld/refs/heads/main/app/src/main/ic_launcher-playstore.png",
             "sourceType": "GITHUB_RELEASE",
             "category": "MUSIC",
@@ -250,7 +250,7 @@
         {
             "appId": "Metrolist",
             "appName": "Metrolist",
-            "packageName": "com.metrolist.music2",
+            "packageName": "com.metrolist.music",
             "iconUrl": "https://raw.githubusercontent.com/MetrolistGroup/Metrolist/refs/heads/main/assets/ic_launcher-playstore.png",
             "sourceType": "GITHUB_RELEASE",
             "category": "MUSIC",
@@ -259,7 +259,7 @@
         {
             "appId": "SpotiDuck",
             "appName": "SpotiDuck",
-            "packageName": "net.SpotiDuck.Releases",
+            "packageName": "com.spotiduck.music",
             "iconUrl": "https://raw.githubusercontent.com/23fpsz/SpotiDuck-Releases/refs/heads/main/SpotiDuck.png",
             "sourceType": "GITHUB_RELEASE",
             "category": "MUSIC",
@@ -286,7 +286,7 @@
         {
             "appId": "NuomiPlayer",
             "appName": "Nuomi Player",
-            "packageName": "com.example.myapplication",
+            "packageName": "com.nuomiplayer",
             "description": "",
             "iconUrl": "https://github.com/charlottejas/NuomiPlayer/blob/main/docs/icon.png?raw=true",
             "sourceType": "GITHUB_RELEASE",
@@ -306,7 +306,7 @@
         {
             "appId": "",
             "appName": "is trial 20 minutes only Velvet Launcher ",
-            "packageName": "com.Velvet.Launcher",
+            "packageName": "app.velvet.com",
             "description": "Browse the web on Android Auto.",
             "iconUrl": "https://avatars.githubusercontent.com/u/23300461?s=60&v=4",
             "sourceType": "GITHUB_RELEASE",
@@ -316,7 +316,7 @@
         {
             "appId": "aa-mods",
             "appName": "AA Mods",
-            "packageName": "uk.noammm.aamod",
+            "packageName": "uk.noammm.aamods",
             "description": "",
             "iconUrl": "https://raw.githubusercontent.com/ImNoammm/aa-mods/main/.github/icon.svg",
             "sourceType": "GITHUB_RELEASE",
@@ -326,7 +326,7 @@
         {
             "appId": "xFermaTube",
             "appName": "xFermaTube",
-            "packageName": "me.app.fermataX",
+            "packageName": "me.app.fermataX.auto.debug",
             "description": "",
             "iconUrl": "https://raw.githubusercontent.com/juntulis/xFermaTube/main/docs/icon.svg",
             "sourceType": "GITHUB_RELEASE",
@@ -346,7 +346,7 @@
         {
             "appId": "Horizon-Maps",
             "appName": "Horizon Maps",
-            "packageName": "com.headunit.nav",
+            "packageName": "com.headunit.nav.public",
             "description": "",
             "iconUrl": "https://avatars.githubusercontent.com/u/255750941?s=60&v=4",
             "sourceType": "GITHUB_RELEASE",
@@ -396,7 +396,7 @@
 		{
             "appId": "fermatax",
             "appName": "Fermata X",
-            "packageName": "me.app.fermataX2",
+            "packageName": "me.app.fermataX.auto",
             "description": "Get out of Android Auto without leaving the car.",
             "iconUrl": "https://raw.githubusercontent.com/chuoinho/FermataX/refs/heads/main/extracted_logo/fermatax_app_logo.png",
             "sourceType": "GITHUB_RELEASE",
@@ -455,7 +455,7 @@
         {
             "appId": "ScreenOnAuto-releases",
             "appName": "ScreenOnAuto releases",
-            "packageName": "ScreenOnAuto",
+            "packageName": "idv.lzn.screenonauto",
             "iconUrl": "https://raw.githubusercontent.com/slzn/ScreenOnAuto-releases/refs/heads/main/images/icon_legacy.png",
             "sourceType": "GITHUB_RELEASE",
             "category": "MIRRORING",
@@ -572,7 +572,7 @@
         {
             "appId": "homecar",
             "appName": "HomeCar",
-            "packageName": "com.renanespinar.homecar.auto.debug",
+            "packageName": "com.renanespinar.homecar.companion.debug",
             "description": "Open-source Home Assistant dashboard for Android Auto with a configurable full-screen WebView.",
             "iconUrl": "",
             "sourceType": "GITHUB_RELEASE",
@@ -592,7 +592,7 @@
         {
             "appId": "AAAnything",
             "appName": "AAAnything",
-            "packageName": "com.AAAnything.app",
+            "packageName": "com.kododake.aaanything",
             "description": "Quickly navigate to your contacts.",
             "iconUrl": "https://raw.githubusercontent.com/kododake/AAAnything/refs/heads/main/assets/favicon.png",
             "sourceType": "GITHUB_RELEASE",

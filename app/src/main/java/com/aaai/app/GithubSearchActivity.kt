@@ -40,18 +40,22 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.google.android.material.chip.Chip
 import com.aaai.app.adapters.GithubRepoAdapter
-import com.aaai.app.auto.AutoUpdateNotifier
+import com.aaai.app.auto.UpdateCheckJobService
 import com.aaai.app.autoconv.AutoMode
 import com.aaai.app.data.GithubRepo
 import com.aaai.app.data.GithubRepoDbHelper
 import com.aaai.app.services.DownloadAndInstallService
 import com.aaai.app.services.GitHubReleaseService
 import com.aaai.app.services.UpdateChecker
+import com.aaai.app.utils.AaMigration
 import com.aaai.app.utils.InstallAdCounter
 import com.aaai.app.utils.InstalledVersionTracker
 import com.aaai.app.utils.NetworkErrors
 import com.aaai.app.utils.NotificationPermissionHelper
 import com.aaai.app.utils.PackageNaming
+import com.startapp.sdk.ads.banner.Banner
+import com.startapp.sdk.ads.banner.BannerListener
+import com.startapp.sdk.adsbase.adlisteners.AdEventListener
 import com.startapp.sdk.adsbase.Ad
 import com.startapp.sdk.adsbase.StartAppAd
 import com.startapp.sdk.adsbase.StartAppSDK
@@ -77,6 +81,7 @@ class GithubSearchActivity : AppCompatActivity() {
     private lateinit var chipAndroid: Chip
     private lateinit var spSort: Spinner
     private lateinit var spTopic: Spinner
+    private lateinit var cbWithApk: CheckBox
     private lateinit var tvDisclaimer: TextView
     private lateinit var tvResultCount: TextView
     private lateinit var progressBar: ProgressBar
@@ -103,12 +108,20 @@ class GithubSearchActivity : AppCompatActivity() {
 
     private var selectedGroup: String = GROUP_VERIFIED
     private var selectedTopicId: Long? = null
+    /** true = list apps that have an APK (default); false = list apps without APK ("Req APK"). AA and Android only. */
+    private var withApk: Boolean = true
     private var sortBy: String = SORT_STARS
     private var currentPage = 0
     private var totalCount = 0
     private var allTopics: List<Pair<Long, String>> = emptyList()
     private var dbReady = false
     private var searchJob: Job? = null
+
+    /**
+     * "Updates" mode (opened from Android Auto's "Open on phone"): ids of the apps with an update.
+     * While not null, no group chip is checked and only those apps are listed. Choosing any chip clears it.
+     */
+    private var updateIds: List<Long>? = null
 
     // Install state cache — invalidated on package changes and onResume
     private var cachedInstalledPkgs: Set<String>? = null
@@ -136,22 +149,20 @@ class GithubSearchActivity : AppCompatActivity() {
             NotificationPermissionHelper.markAsked(this)
         }
 
-    // Registered dynamically (not in the manifest) so it only receives while the app is alive —
-    // a manifest-declared receiver for this action is silently dropped by Android when the app
-    // is not running ("Background execution not allowed").
-    private var carConnectionReceiverRegistered = false
-    private val carConnectionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            Log.d(TAG, "CAR_CONNECTION_UPDATED received")
-            checkAutoUpdatesIfConnected()
-        }
-    }
-
     companion object {
         private const val TAG = "com.aaai.app-GithubSearchActivity"
+        /** Tag for every Start.io diagnostic log: adb logcat -s com.aaai.app-Ads */
+        private const val ADS_TAG = "com.aaai.app-Ads"
+        /**
+         * Default state of the "Rename package" checkbox. Applies to the manual install panel and to
+         * the install dialog used by the Verified, AA and Android groups. Change it here to flip all.
+         */
+        private const val RENAME_PACKAGE_CHECKED = false
         const val GROUP_VERIFIED = "verified"
         const val GROUP_AUTO = "android-auto"
         const val GROUP_ANDROID = "android"
+        /** LongArray extra with the repo ids to list in "Updates" mode. */
+        const val EXTRA_UPDATE_IDS = "com.aaai.app.extra.UPDATE_IDS"
         private const val SORT_STARS = "stars"
         private const val SORT_NEWEST = "newest"
         private const val SEARCH_DEBOUNCE_MS = 400L
@@ -162,6 +173,7 @@ class GithubSearchActivity : AppCompatActivity() {
         private const val MIN_TOPIC_COUNT = 1  // fallback, overridden per group
         private const val REQUEST_INSTALL = 2001
         private const val REQUEST_SELF_UPDATE = 1002
+        private const val REQUEST_AA_COPY = 1003
     }
 
     // Self-update state
@@ -181,9 +193,12 @@ class GithubSearchActivity : AppCompatActivity() {
         // very few impressions reported by Start.io despite many installs/opens.
         StartAppSDK.setTestAdsEnabled(BuildConfig.DEBUG)
         StartAppSDK.init(this, "210536031", false)
-        interstitial = StartAppAd(this).also { it.loadAd() }
+        Log.d(ADS_TAG, "SDK init: pkg=$packageName debug=${BuildConfig.DEBUG} testAds=${BuildConfig.DEBUG} " +
+            "isAaCopy=${AaMigration.isAaCopy(this)} appId=210536031")
+        loadInterstitial()
 
         setContentView(R.layout.activity_github_search)
+        setupBannerDiagnostics()
 
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
@@ -195,6 +210,8 @@ class GithubSearchActivity : AppCompatActivity() {
 
         setupSortSpinner()
         setupGroupChips()
+        updateIds = intent.getLongArrayExtra(EXTRA_UPDATE_IDS)?.toList()?.takeIf { it.isNotEmpty() }
+        if (updateIds != null) enterUpdatesModeUi()
         setupSearchBar()
         setupAdapter()
         setupManualInstallPanel()
@@ -203,6 +220,7 @@ class GithubSearchActivity : AppCompatActivity() {
 
         lifecycleScope.launch { openDb() }
         checkForUpdate()
+        maybeOfferAaCopy()
 
         // Register package change receiver to refresh install states
         val filter = IntentFilter().apply {
@@ -228,7 +246,8 @@ class GithubSearchActivity : AppCompatActivity() {
         // Invalidate cache on resume so reinstall/uninstall from outside is reflected
         invalidateInstallCache()
         if (dbReady) refreshInstallStates()
-        checkAutoUpdatesIfConnected()
+        // Periodic background check (no extra permission); no-op if already scheduled
+        UpdateCheckJobService.schedule(this)
         // A mandatory update must stay on screen: show it again if the user came back without updating
         val pending = pendingUpdate
         if (pending != null && pending.mandatory &&
@@ -238,61 +257,11 @@ class GithubSearchActivity : AppCompatActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        if (!carConnectionReceiverRegistered) {
-            ContextCompat.registerReceiver(
-                this,
-                carConnectionReceiver,
-                IntentFilter("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-            carConnectionReceiverRegistered = true
-        }
-    }
-
-    override fun onStop() {
-        if (carConnectionReceiverRegistered) {
-            try { unregisterReceiver(carConnectionReceiver) } catch (_: Exception) {}
-            carConnectionReceiverRegistered = false
-        }
-        super.onStop()
-    }
-
-    /**
-     * If Android Auto is currently connected (checked via its content provider), runs the same
-     * update check used by [AutoUpdateNotifier] so a notification appears while the app is open
-     * (or right when it's reopened with Auto already connected).
-     */
-    private fun checkAutoUpdatesIfConnected() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val connected = try {
-                contentResolver.query(
-                    Uri.parse("content://androidx.car.app.connection"),
-                    arrayOf("CarConnectionState"), null, null, null
-                )?.use { c ->
-                    if (c.moveToNext()) c.getInt(c.getColumnIndexOrThrow("CarConnectionState")) == 2 else false
-                } ?: false
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not read car connection state: ${e.message}")
-                false
-            }
-            Log.d(TAG, "Android Auto connected=$connected")
-            if (connected) {
-                try {
-                    AutoUpdateNotifier(this@GithubSearchActivity).checkAndNotify()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Auto update check failed: ${e.message}", e)
-                }
-            }
-        }
-    }
-
     private fun maybeAskNotificationPermission() {
         if (!NotificationPermissionHelper.shouldAsk(this)) return
         AlertDialog.Builder(this)
-            .setTitle("Android Auto alerts")
-            .setMessage("Allow AAAI to send notifications so you get update alerts on the Android Auto display while driving.")
+            .setTitle("Update alerts")
+            .setMessage("Allow AAAI to send notifications so you get an alert when apps installed with AAAI have a new version and your phone connects to Android Auto.")
             .setPositiveButton("Enable") { _, _ ->
                 NotificationPermissionHelper.markAsked(this)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -306,6 +275,47 @@ class GithubSearchActivity : AppCompatActivity() {
     private fun invalidateInstallCache() {
         cachedInstalledPkgs = null
         cachedOwnCert = null
+    }
+
+    /** Preloads the full-screen ad, logging whether Start.io delivered one or why it failed. */
+    private fun loadInterstitial() {
+        interstitial = StartAppAd(this).also { ad ->
+            ad.loadAd(object : AdEventListener {
+                override fun onReceiveAd(a: Ad) {
+                    Log.d(ADS_TAG, "Interstitial RECEIVED")
+                }
+                override fun onFailedToReceiveAd(a: Ad?) {
+                    Log.w(ADS_TAG, "Interstitial FAILED: ${a?.errorMessage ?: "no error message"}")
+                }
+            })
+        }
+    }
+
+    /** Diagnostic only: logs what happens with the banner (received / failed + reason / impression / click). */
+    private fun setupBannerDiagnostics() {
+        val banner = findViewById<Banner>(R.id.startAppBanner) ?: run {
+            Log.w(ADS_TAG, "Banner view NOT found in the layout")
+            return
+        }
+        banner.setBannerListener(object : BannerListener {
+            override fun onReceiveAd(v: View?) {
+                Log.d(ADS_TAG, "Banner RECEIVED size=${v?.width}x${v?.height}")
+            }
+            override fun onFailedToReceiveAd(v: View?) {
+                Log.w(ADS_TAG, "Banner FAILED to receive an ad (no fill, network or account/app problem)")
+            }
+            override fun onImpression(v: View?) {
+                Log.d(ADS_TAG, "Banner IMPRESSION")
+            }
+            override fun onClick(v: View?) {
+                Log.d(ADS_TAG, "Banner CLICK")
+            }
+        })
+        // Some seconds later: is the banner on screen and does it have height? (wrap_content = 0 if no ad)
+        banner.postDelayed({
+            Log.d(ADS_TAG, "Banner after 10 s: visibility=${banner.visibility} shown=${banner.isShown} " +
+                "size=${banner.width}x${banner.height}")
+        }, 10_000)
     }
 
     override fun onDestroy() {
@@ -322,6 +332,7 @@ class GithubSearchActivity : AppCompatActivity() {
         chipAndroid          = findViewById(R.id.chipAndroid)
         spSort               = findViewById(R.id.spSort)
         spTopic              = findViewById(R.id.spTopic)
+        cbWithApk            = findViewById(R.id.cbWithApk)
         tvDisclaimer         = findViewById(R.id.tvDisclaimer)
         tvResultCount        = findViewById(R.id.tvResultCount)
         progressBar          = findViewById(R.id.progressBar)
@@ -344,9 +355,16 @@ class GithubSearchActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu, menu)
-        menu.findItem(R.id.version)?.title = "v${BuildConfig.VERSION_NAME}"
+        menu.findItem(R.id.version)?.title = "Version v${BuildConfig.VERSION_NAME}"
         menu.findItem(R.id.search_github)?.isVisible = false // we're already here
         return true
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        // "Enable Android Auto version": only when it is not enabled yet (not running as the copy, copy not installed)
+        menu.findItem(R.id.enable_aa)?.isVisible =
+            !AaMigration.isAaCopy(this) && !AaMigration.isAaCopyInstalled(this)
+        return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -354,6 +372,7 @@ class GithubSearchActivity : AppCompatActivity() {
             R.id.infos        -> { startActivity(Intent(this, AboutActivity::class.java)); true }
             R.id.show_intro   -> { startActivity(Intent(this, SetupActivity::class.java)); true }
             R.id.auto_alerts  -> { handleAutoAlertsMenu(); true }
+            R.id.enable_aa    -> { enableAaFromMenu(); true }
             R.id.check_update -> { checkForUpdateManually(); true }
             R.id.clear_apps_cache -> { clearAppsCache(); true }
             else -> super.onOptionsItemSelected(item)
@@ -371,10 +390,12 @@ class GithubSearchActivity : AppCompatActivity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("🔔 Android Auto alerts")
+            .setTitle("🔔 Update alerts")
             .setMessage(
                 "Notifications are enabled ✓\n\n" +
-                "AAAI will notify you on the Android Auto display when app updates are available."
+                "AAAI checks for new versions in the background and notifies you when app updates are available " +
+                "and your phone is connected to Android Auto. The list is also shown in Android Auto when you open AAAI there.\n\n" +
+                "Last background check:\n${com.aaai.app.auto.AutoUpdateNotifier.lastRun(this)}"
             )
             .setPositiveButton("OK", null)
             .show()
@@ -494,6 +515,94 @@ class GithubSearchActivity : AppCompatActivity() {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Android Auto copy (renamed + internally signed AAAI)
+    // -------------------------------------------------------------------------
+
+    private var aaOfferShown = false
+
+    /**
+     * The GitHub release is not shown by Android Auto; a renamed copy signed with the internal key is.
+     * Offered once. "Enable" = flow A (install the copy, later updates are renamed and signed too).
+     * "No thanks" = flow B (choice saved, updates are installed as-is).
+     */
+    private fun maybeOfferAaCopy() {
+        if (aaOfferShown || !AaMigration.shouldOffer(this)) return
+        aaOfferShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Enable Android Auto")
+            .setMessage(
+                "This version does not appear in Android Auto.\n\n" +
+                "AAAI can install an Android Auto version of itself (same app, adapted package and signature) " +
+                "and then remove this one. Future updates will be adapted automatically.\n\n" +
+                "Your installed apps are kept; AAAI settings start from scratch."
+            )
+            .setCancelable(false)
+            .setPositiveButton("Enable") { _, _ ->
+                AaMigration.setChoice(this, AaMigration.CHOICE_ACCEPTED)
+                startAaCopyInstall()
+            }
+            .setNegativeButton("No thanks") { _, _ ->
+                AaMigration.setChoice(this, AaMigration.CHOICE_DECLINED)
+            }
+            .show()
+    }
+
+    /** Menu entry for users who answered "No thanks" earlier (or whose first attempt failed). */
+    private fun enableAaFromMenu() {
+        AaMigration.setChoice(this, AaMigration.CHOICE_ACCEPTED)
+        startAaCopyInstall()
+    }
+
+    private fun startAaCopyInstall() {
+        if (!canInstallPackages()) {
+            AaMigration.setChoice(this, null)  // ask again after the permission is granted
+            requestInstallPermission()
+            return
+        }
+        showProgressDialog("Preparing Android Auto version")
+        lifecycleScope.launch {
+            val checker = UpdateChecker(this@GithubSearchActivity)
+            val info = checker.latest()
+            if (info == null) {
+                installDialog?.dismiss()
+                AaMigration.setChoice(this@GithubSearchActivity, null)
+                showError("Could not find the latest AAAI release. ${checker.lastError ?: ""}".trim())
+                return@launch
+            }
+            downloadService.installSelfUpdate(
+                info.tag, info.assetUrl, asAaCopy = true,
+                onProgress = { p, m -> runOnUiThread { installDialogMessage?.text = m; installDialogProgress?.progress = p } },
+                onReadyToInstall = { apk ->
+                    runOnUiThread {
+                        installDialog?.dismiss()
+                        startActivityForResult(downloadService.buildInstallIntent(apk), REQUEST_AA_COPY)
+                    }
+                },
+                onError = { msg ->
+                    runOnUiThread {
+                        installDialog?.dismiss()
+                        AaMigration.setChoice(this@GithubSearchActivity, null)
+                        showError(msg)
+                    }
+                }
+            )
+        }
+    }
+
+    private fun offerRemoveOriginal() {
+        AlertDialog.Builder(this)
+            .setTitle("Android Auto version installed")
+            .setMessage(
+                "Open the new AAAI from your launcher. Uninstall this version now so you only keep one?"
+            )
+            .setPositiveButton("Uninstall this version") { _, _ ->
+                startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("Keep both", null)
+            .show()
+    }
+
     private fun clearAppsCache() {
         val size = com.aaai.app.utils.ApkCache.measure(cacheDir)
         if (size.files == 0) {
@@ -555,19 +664,59 @@ class GithubSearchActivity : AppCompatActivity() {
         }
     }
 
+    /** "Updates" mode UI: no group chip checked, no APK filter, no topic filter. */
+    private fun enterUpdatesModeUi() {
+        chipVerified.isChecked = false
+        chipAndroidAuto.isChecked = false
+        chipAndroid.isChecked = false
+        cbWithApk.visibility = View.GONE
+        tvDisclaimer.visibility = View.GONE
+        spTopic.isEnabled = false
+    }
+
     private fun setupGroupChips() {
         fun selectGroup(group: String) {
-            if (selectedGroup == group) return
+            // In "Updates" mode every chip is unchecked, so picking one (even the current group) leaves the mode
+            val wasUpdatesMode = updateIds != null
+            if (selectedGroup == group && !wasUpdatesMode) return
+            updateIds = null
+            spTopic.isEnabled = true
             selectedGroup = group
             chipVerified.isChecked    = (group == GROUP_VERIFIED)
             chipAndroidAuto.isChecked = (group == GROUP_AUTO)
             chipAndroid.isChecked     = (group == GROUP_ANDROID)
-            tvDisclaimer.visibility = if (group == GROUP_ANDROID) View.VISIBLE else View.GONE
+            // The "APK" filter only exists for AA and Android; always starts checked on group change
+            withApk = true
+            cbWithApk.isChecked = true
+            cbWithApk.visibility = if (group == GROUP_AUTO || group == GROUP_ANDROID) View.VISIBLE else View.GONE
+            updateDisclaimer()
             reloadTopicsAndSearch()
         }
         chipVerified.setOnClickListener    { selectGroup(GROUP_VERIFIED) }
         chipAndroidAuto.setOnClickListener { selectGroup(GROUP_AUTO) }
         chipAndroid.setOnClickListener     { selectGroup(GROUP_ANDROID) }
+
+        cbWithApk.setOnCheckedChangeListener { _, checked ->
+            if (checked == withApk) return@setOnCheckedChangeListener  // programmatic reset from selectGroup
+            withApk = checked
+            updateDisclaimer()
+            reloadTopicsAndSearch()
+        }
+    }
+
+    private fun updateDisclaimer() {
+        when {
+            !withApk && selectedGroup != GROUP_VERIFIED -> {
+                tvDisclaimer.text = "These repos have no APK in their releases. " +
+                    "Tap \"Req APK\" to ask the developer to publish one."
+                tvDisclaimer.visibility = View.VISIBLE
+            }
+            selectedGroup == GROUP_ANDROID -> {
+                tvDisclaimer.text = "⚠ These apps were not built for Android Auto and may not be compatible."
+                tvDisclaimer.visibility = View.VISIBLE
+            }
+            else -> tvDisclaimer.visibility = View.GONE
+        }
     }
 
     private fun reloadTopicsAndSearch() {
@@ -581,7 +730,7 @@ class GithubSearchActivity : AppCompatActivity() {
                     GROUP_AUTO    -> MIN_TOPIC_COUNT_AUTO
                     else          -> MIN_TOPIC_COUNT_VERIFIED
                 }
-                dbHelper.allTopics(currentDb, selectedGroup, minCount)
+                dbHelper.allTopics(currentDb, selectedGroup, minCount, withApk)
             }
             setupTopicSpinner()
             dbReady = true
@@ -639,6 +788,7 @@ class GithubSearchActivity : AppCompatActivity() {
     private fun setupManualInstallPanel() {
         spAutoMode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
             AutoMode.selectable.map { it.label })
+        cbManualRename.isChecked = RENAME_PACKAGE_CHECKED
 
         manualInstallHeader.setOnClickListener {
             val open = manualInstallContent.visibility == View.VISIBLE
@@ -674,7 +824,8 @@ class GithubSearchActivity : AppCompatActivity() {
         val ad = interstitial
         if (ad == null || !ad.isReady) {
             // Ad not loaded yet: don't block the user, just try to load one for next time
-            interstitial = StartAppAd(this).also { it.loadAd() }
+            Log.w(ADS_TAG, "Interstitial due but NOT ready (ad=${ad != null}); install continues without ad")
+            loadInterstitial()
             action()
             return
         }
@@ -684,16 +835,20 @@ class GithubSearchActivity : AppCompatActivity() {
         val proceed = {
             if (!done) {
                 done = true
-                interstitial = StartAppAd(this).also { it.loadAd() }
+                loadInterstitial()
                 action()
             }
         }
         val shown = ad.showAd(object : AdDisplayListener {
-            override fun adHidden(ad: Ad?) { proceed() }
-            override fun adDisplayed(ad: Ad?) {}
-            override fun adClicked(ad: Ad?) {}
-            override fun adNotDisplayed(ad: Ad?) { proceed() }
+            override fun adHidden(ad: Ad?) { Log.d(ADS_TAG, "Interstitial hidden"); proceed() }
+            override fun adDisplayed(ad: Ad?) { Log.d(ADS_TAG, "Interstitial DISPLAYED") }
+            override fun adClicked(ad: Ad?) { Log.d(ADS_TAG, "Interstitial clicked") }
+            override fun adNotDisplayed(ad: Ad?) {
+                Log.w(ADS_TAG, "Interstitial NOT displayed: ${ad?.errorMessage ?: "no error message"}")
+                proceed()
+            }
         })
+        Log.d(ADS_TAG, "Interstitial showAd() returned $shown")
         if (!shown) proceed()
     }
 
@@ -715,10 +870,33 @@ class GithubSearchActivity : AppCompatActivity() {
         val query = etSearch.text.toString()
         val group = selectedGroup
         val topicId = selectedTopicId
+        val apkFilter = withApk
+        val ids = updateIds
+        if (ids != null) {
+            // "Updates" mode: only the apps Android Auto reported, filtered by the search text, no paging
+            lifecycleScope.launch {
+                val list = withContext(Dispatchers.IO) {
+                    val rows = dbHelper.byIds(currentDb, ids)
+                        .filter { query.isBlank() || it.displayName.contains(query.trim(), ignoreCase = true) }
+                    invalidateInstallCache()
+                    enrichWithInstallState(rows)
+                }
+                progressBar.visibility = View.GONE
+                currentPage = 0
+                totalCount = list.size
+                adapter.submitList(list)
+                tvResultCount.visibility = View.VISIBLE
+                tvResultCount.text = "${list.size} update${if (list.size != 1) "s" else ""} available"
+                tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+                if (list.isEmpty()) tvEmpty.text = "No updates."
+                btnLoadMore.visibility = View.GONE
+            }
+            return
+        }
         lifecycleScope.launch {
             val (results, count) = withContext(Dispatchers.IO) {
-                val r = dbHelper.search(currentDb, query, group, topicId, sortBy, page)
-                val c = if (page == 0) dbHelper.count(currentDb, query, group, topicId) else totalCount
+                val r = dbHelper.search(currentDb, query, group, topicId, sortBy, page, apkFilter)
+                val c = if (page == 0) dbHelper.count(currentDb, query, group, topicId, apkFilter) else totalCount
                 r to c
             }
             progressBar.visibility = View.GONE
@@ -827,6 +1005,7 @@ class GithubSearchActivity : AppCompatActivity() {
 
     private fun onActionButtonClick(repo: GithubRepo) {
         when {
+            !repo.hasApk -> requestApk(repo)
             repo.signatureMismatch -> showReinstallDialog(repo)
             repo.hasUpdate || !repo.isInstalled -> startInstallFlow(repo)
             repo.isInstalled -> openApp(repo)
@@ -859,7 +1038,43 @@ class GithubSearchActivity : AppCompatActivity() {
     }
 
     // -------------------------------------------------------------------------
-    // Repo detail dialog
+    // "Req APK": opens a pre-filled GitHub "new issue" page; the user reviews and sends it with their own account.
+    // -------------------------------------------------------------------------
+
+    private fun requestedPrefs() = getSharedPreferences("apk_requests", Context.MODE_PRIVATE)
+
+    private fun requestApk(repo: GithubRepo) {
+        val alreadyRequested = requestedPrefs().contains(repo.fullName)
+        val message = buildString {
+            append("You'll be taken to GitHub to open an issue asking the developer of ")
+            append(repo.fullName)
+            append(" to publish an APK in their releases.\n\nYou can edit the text before sending. ")
+            append("One polite request per app is enough.")
+            if (alreadyRequested) append("\n\nYou already requested this app before.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Request APK")
+            .setMessage(message)
+            .setPositiveButton(if (alreadyRequested) "Open again" else "Open GitHub") { _, _ ->
+                val title = "Please publish an APK in the releases"
+                val body = "Please add a new version that includes the APK file.\n" +
+                    "This will allow me to download and install it on Android Auto " +
+                    "using the AA Apps Installer application.\n\nThank you!"
+                val url = "https://github.com/${repo.fullName}/issues/new" +
+                    "?title=${Uri.encode(title)}&body=${Uri.encode(body)}"
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    requestedPrefs().edit().putLong(repo.fullName, System.currentTimeMillis()).apply()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not open the browser", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // -------------------------------------------------------------------------
+    // Repo detail dialog (installable apps)
     // -------------------------------------------------------------------------
 
     private fun showRepoDetail(repo: GithubRepo) {
@@ -900,6 +1115,8 @@ class GithubSearchActivity : AppCompatActivity() {
                           else AutoMode.SIGN_ONLY
         spMode.setSelection((AutoMode.selectable.indexOf(defaultMode)).coerceAtLeast(0))
 
+        // Default state comes from RENAME_PACKAGE_CHECKED (same for Verified, AA and Android groups)
+        cbRename.isChecked = RENAME_PACKAGE_CHECKED
         // FILE apps: hide rename checkbox (rename doesn't apply)
         cbRename.visibility = if (repo.isFileSource) View.GONE else View.VISIBLE
 
@@ -914,6 +1131,22 @@ class GithubSearchActivity : AppCompatActivity() {
         }
         if (repo.isFileSource) {
             btnRepo.text = "📦 Included in AAAI"
+        }
+
+        if (!repo.hasApk) {
+            // Nothing to install: hide the install options, keep "View on GitHub" and offer "Request APK"
+            view.findViewById<View>(R.id.dividerInstallOptions).visibility = View.GONE
+            view.findViewById<View>(R.id.tvSigningLabel).visibility = View.GONE
+            view.findViewById<View>(R.id.tvRenameHint).visibility = View.GONE
+            spMode.visibility = View.GONE
+            cbRename.visibility = View.GONE
+            AlertDialog.Builder(this)
+                .setTitle("No APK available")
+                .setView(view)
+                .setPositiveButton("Request APK") { _, _ -> requestApk(repo) }
+                .setNegativeButton("Close", null)
+                .show()
+            return
         }
 
         AlertDialog.Builder(this)
@@ -1113,6 +1346,15 @@ class GithubSearchActivity : AppCompatActivity() {
                     showError("Update failed (code: $code)")
                     pendingUpdate?.let { if (it.mandatory) showUpdateDialog(it) }
                 }
+            }
+            return
+        }
+        if (requestCode == REQUEST_AA_COPY) {
+            if (resultCode == Activity.RESULT_OK) {
+                offerRemoveOriginal()
+            } else {
+                AaMigration.setChoice(this, null)  // not installed: offer again next time
+                Toast.makeText(this, "Android Auto version not installed", Toast.LENGTH_LONG).show()
             }
             return
         }

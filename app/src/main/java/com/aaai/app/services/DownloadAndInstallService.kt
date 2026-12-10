@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import com.aaai.app.autoconv.AutoConverter
 import com.aaai.app.autoconv.AutoMode
 import com.aaai.app.autoconv.NoWebContentException
+import com.aaai.app.utils.AaMigration
 import com.aaai.app.data.AppMetadata
 import com.aaai.app.utils.ApkPackageRenamer
 import com.aaai.app.utils.ApkSignerV2
@@ -150,7 +151,8 @@ class DownloadAndInstallService(private val context: Context) {
         forceDownload: Boolean = false,
         onProgress: (Int, String) -> Unit,
         onReadyToInstall: (File) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        asAaCopy: Boolean = false
     ) = withContext(Dispatchers.IO) {
         val apk = selfUpdateFile(tag)
         try {
@@ -173,9 +175,21 @@ class DownloadAndInstallService(private val context: Context) {
                 onError(validation.error ?: "The file is not a valid APK")
                 return@withContext
             }
-            if (validation.packageName != context.packageName) {
+            // The release always carries the ORIGINAL package, even when the running app is the renamed copy
+            if (validation.packageName != AaMigration.originalPackage) {
                 apk.delete()
                 onError("The downloaded file is not an AAAI update (package ${validation.packageName}).")
+                return@withContext
+            }
+            if (asAaCopy || AaMigration.isAaCopy(context)) {
+                // Android Auto copy: rename to <original>.aaai and sign with the internal key
+                // (same package + same key as the installed copy, so Android accepts it as an update).
+                val signed = prepareForInstall(
+                    apk, AaMigration.originalPackage, "aaai_self", onProgress,
+                    AutoMode.SIGN_ONLY, null, tag
+                )
+                onProgress(95, "Ready to install")
+                onReadyToInstall(signed)
                 return@withContext
             }
             onProgress(95, "Ready to install")

@@ -71,6 +71,8 @@ class GithubRepoDbHelper(private val context: Context) {
     /**
      * Searches repos. group=null returns all groups.
      * is_verified repos are always returned when group="verified".
+     * withApk=true  → only repos that have an APK in their releases (installable).
+     * withApk=false → only repos WITHOUT an APK (the list offers "Req APK").
      */
     fun search(
         db: SQLiteDatabase,
@@ -78,11 +80,12 @@ class GithubRepoDbHelper(private val context: Context) {
         group: String?,
         topicId: Long?,
         sortBy: String = "stars",
-        page: Int = 0
+        page: Int = 0,
+        withApk: Boolean = true
     ): List<GithubRepo> {
         val args = mutableListOf<String>()
         val where = buildString {
-            append("1=1")
+            append("r.has_apk = ${if (withApk) 1 else 0}")
             if (query.isNotBlank()) {
                 append(" AND (r.name LIKE ? OR r.app_name LIKE ? OR r.description LIKE ?)")
                 val like = "%${query.trim()}%"
@@ -106,7 +109,8 @@ class GithubRepoDbHelper(private val context: Context) {
         val sql = """
             SELECT r.id, r.full_name, r.owner, r.name, r.description, r.stars,
                    r.package_name, r.avatar_url, r.last_tag, r.group_name, r.pushed_at,
-                   r.source_type, r.download_url, r.app_action, r.app_name, r.is_verified
+                   r.source_type, r.download_url, r.app_action, r.app_name, r.is_verified,
+                   r.has_apk
             FROM repos r
             WHERE $where
             ORDER BY $orderBy
@@ -134,7 +138,52 @@ class GithubRepoDbHelper(private val context: Context) {
                     downloadUrl = c.getString(12),
                     appAction   = c.getString(13),
                     appName     = c.getString(14),
-                    isVerified  = c.getInt(15) == 1
+                    isVerified  = c.getInt(15) == 1,
+                    hasApk      = c.getInt(16) == 1
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Full rows for the given repo ids (no paging). Used by the "Updates" view opened from Android Auto.
+     * Keeps the order of [ids] (the Android Auto list order), so both screens show the same sequence.
+     */
+    fun byIds(db: SQLiteDatabase, ids: List<Long>): List<GithubRepo> {
+        if (ids.isEmpty()) return emptyList()
+        val sql = """
+            SELECT r.id, r.full_name, r.owner, r.name, r.description, r.stars,
+                   r.package_name, r.avatar_url, r.last_tag, r.group_name, r.pushed_at,
+                   r.source_type, r.download_url, r.app_action, r.app_name, r.is_verified,
+                   r.has_apk
+            FROM repos r
+            WHERE r.id IN (${ids.joinToString(",")})
+            ORDER BY CASE r.id ${ids.withIndex().joinToString(" ") { "WHEN ${it.value} THEN ${it.index}" }} END
+        """.trimIndent()
+        val result = mutableListOf<GithubRepo>()
+        db.rawQuery(sql, null).use { c ->
+            while (c.moveToNext()) {
+                val repoId = c.getLong(0)
+                result += GithubRepo(
+                    id          = repoId,
+                    fullName    = c.getString(1),
+                    owner       = c.getString(2),
+                    name        = c.getString(3),
+                    description = c.getString(4),
+                    stars       = c.getInt(5),
+                    packageName = c.getString(6) ?: "",
+                    avatarUrl   = c.getString(7),
+                    lastTag     = c.getString(8),
+                    groupName   = c.getString(9),
+                    pushedAt    = c.getString(10),
+                    topics      = loadTopicsForRepo(db, repoId),
+                    sourceType  = c.getString(11) ?: "github",
+                    downloadUrl = c.getString(12),
+                    appAction   = c.getString(13),
+                    appName     = c.getString(14),
+                    isVerified  = c.getInt(15) == 1,
+                    hasApk      = c.getInt(16) == 1
                 )
             }
         }
@@ -158,7 +207,8 @@ class GithubRepoDbHelper(private val context: Context) {
     fun allTopics(
         db: SQLiteDatabase,
         group: String? = null,
-        minCount: Int = 1
+        minCount: Int = 1,
+        withApk: Boolean = true
     ): List<Pair<Long, String>> {
         val result = mutableListOf<Pair<Long, String>>()
         if (group == null) {
@@ -188,7 +238,7 @@ class GithubRepoDbHelper(private val context: Context) {
                 FROM topics t
                 JOIN repo_topics rt ON rt.topic_id = t.id
                 JOIN repos r ON r.id = rt.repo_id
-                WHERE r.group_name = ?
+                WHERE r.group_name = ? AND r.has_apk = ${if (withApk) 1 else 0}
                 GROUP BY t.id, t.name
                 HAVING COUNT(r.id) >= $minCount
                 ORDER BY t.name
@@ -210,7 +260,8 @@ class GithubRepoDbHelper(private val context: Context) {
             SELECT r.id, r.full_name, r.owner, r.name, r.package_name, r.last_tag,
                    r.source_type, r.app_name
             FROM repos r
-            WHERE r.package_name IS NOT NULL AND r.package_name != ''
+            WHERE r.package_name IS NOT NULL AND r.package_name != '' AND r.has_apk = 1
+            ORDER BY r.is_verified DESC, r.stars DESC, r.id
         """.trimIndent()
         val result = mutableListOf<GithubRepo>()
         db.rawQuery(sql, null).use { c ->
@@ -240,11 +291,12 @@ class GithubRepoDbHelper(private val context: Context) {
         db: SQLiteDatabase,
         query: String,
         group: String?,
-        topicId: Long?
+        topicId: Long?,
+        withApk: Boolean = true
     ): Int {
         val args = mutableListOf<String>()
         val where = buildString {
-            append("1=1")
+            append("r.has_apk = ${if (withApk) 1 else 0}")
             if (query.isNotBlank()) {
                 append(" AND (r.name LIKE ? OR r.app_name LIKE ? OR r.description LIKE ?)")
                 val like = "%${query.trim()}%"

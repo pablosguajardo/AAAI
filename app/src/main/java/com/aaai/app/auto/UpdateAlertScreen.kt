@@ -129,6 +129,11 @@ class UpdateAlertScreen(carContext: CarContext) : Screen(carContext) {
                                     com.aaai.app.LauncherActivity::class.java
                                 ).apply {
                                     addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                                    // The phone list opens in "Updates" mode showing only these apps
+                                    putExtra(
+                                        com.aaai.app.GithubSearchActivity.EXTRA_UPDATE_IDS,
+                                        updates.map { it.repoId }.filter { it != 0L }.toLongArray()
+                                    )
                                     flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                                             android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                 }

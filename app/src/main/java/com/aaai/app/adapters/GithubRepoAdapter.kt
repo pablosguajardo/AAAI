@@ -139,6 +139,11 @@ class GithubRepoAdapter(
 
     private fun bindActionButton(btn: Button, repo: GithubRepo, ctx: android.content.Context) {
         when {
+            !repo.hasApk -> {
+                btn.text = "Req APK"
+                btn.backgroundTintList =
+                    ContextCompat.getColorStateList(ctx, android.R.color.darker_gray)
+            }
             repo.signatureMismatch -> {
                 btn.text = "Reinstall"
                 btn.backgroundTintList =
