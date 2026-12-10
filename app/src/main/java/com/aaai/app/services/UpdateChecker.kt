@@ -27,8 +27,8 @@ class UpdateChecker(private val context: Context) {
 
         /** Repository whose releases are used to update this app. */
         // PSG TODO(PRUEBAS): apuntando al repo Beta mientras se prueba. Al terminar, volver al real:
-        //   const val UPDATE_REPO = "pablosguajardo/AAAI"
-        const val UPDATE_REPO = "pablosguajardo/AAAI-Beta"
+        //const val UPDATE_REPO = "pablosguajardo/AAAI-Beta"
+        const val UPDATE_REPO = "pablosguajardo/AAAI"
 
         /** After this many days with a newer release available, updating becomes mandatory. */
         const val MAX_DAYS_WITHOUT_UPDATE = 15

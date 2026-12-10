@@ -51,6 +51,8 @@ class AutoUpdateNotifier(private val context: Context) {
         private const val NETWORK_BUDGET_MS = 7_000L
         /** A background job has a much longer window. */
         private const val BACKGROUND_NETWORK_BUDGET_MS = 60_000L
+        /** Budget for the refresh the UI triggers when it opens (first run may need many requests). */
+        private const val FOREGROUND_REFRESH_BUDGET_MS = 30_000L
         /** Foreground checks (onResume, car connection) are not repeated more often than this. */
         private const val MIN_FOREGROUND_CHECK_MS = 10 * 60 * 1_000L
         private const val PREFS = "aaai_prefs"
@@ -238,6 +240,44 @@ class AutoUpdateNotifier(private val context: Context) {
         false
     }
 
+    /**
+     * Refreshes the "latest known tag" of every installed catalog app (GitHub, 24 h disk cache) WITHOUT
+     * notifying and without needing Android Auto. The main list uses these tags to show "Update".
+     */
+    suspend fun refreshLatestTags(networkBudgetMs: Long = FOREGROUND_REFRESH_BUDGET_MS) {
+        val helper = GithubRepoDbHelper(context)
+        val db = helper.openReadable() ?: return
+        try {
+            val repos = helper.allWithPackage(db)
+            val installedPkgs = PackageNaming.installedPackageNames(context)
+            val installed = repos.mapNotNull { repo ->
+                val pkg = PackageNaming.resolveInstalled(context, repo.packageName, installedPkgs)
+                    ?: return@mapNotNull null
+                repo to pkg
+            }
+            refreshTags(installed, networkBudgetMs)
+        } finally {
+            try { db.close() } catch (_: Exception) {}
+        }
+    }
+
+    /** Fetches releases (disk cache first) for installed non-file apps. Bounded in time; failures are ignored. */
+    private suspend fun refreshTags(installed: List<Pair<GithubRepo, String>>, networkBudgetMs: Long) {
+        withTimeoutOrNull(networkBudgetMs) {
+            installed.filter { !it.first.isFileSource }.forEach { (repo, _) ->
+                try {
+                    val service = GitHubReleaseService(context)
+                    val releases = service.getReleases(repo.fullName)
+                    val latest = (releases.firstOrNull { !it.prerelease && !VersionCompare.isPreRelease(it.tag) }
+                        ?: releases.firstOrNull())?.tag
+                    if (latest != null) InstalledVersionTracker.setLatestTag(context, repo.appId, latest)
+                } catch (e: Exception) {
+                    Log.d(TAG, "No GitHub data for ${repo.fullName}: ${e.message}")
+                }
+            }
+        } ?: Log.w(TAG, "GitHub refresh timed out; using what is cached")
+    }
+
     /** Apps del catálogo instaladas cuya última versión conocida es más nueva que la instalada. */
     private suspend fun findUpdates(networkBudgetMs: Long): List<Update> {
         val helper = GithubRepoDbHelper(context)
@@ -257,19 +297,7 @@ class AutoUpdateNotifier(private val context: Context) {
             Log.d(TAG, "Catalog: ${repos.size} apps with package, ${installed.size} installed")
 
             // Refresh latest tags from GitHub (disk cache first). Bounded in time; failures are ignored.
-            withTimeoutOrNull(networkBudgetMs) {
-                installed.filter { !it.first.isFileSource }.forEach { (repo, _) ->
-                    try {
-                        val service = GitHubReleaseService(context)
-                        val releases = service.getReleases(repo.fullName)
-                        val latest = (releases.firstOrNull { !it.prerelease && !VersionCompare.isPreRelease(it.tag) }
-                            ?: releases.firstOrNull())?.tag
-                        if (latest != null) InstalledVersionTracker.setLatestTag(context, repo.appId, latest)
-                    } catch (e: Exception) {
-                        Log.d(TAG, "No GitHub data for ${repo.fullName}: ${e.message}")
-                    }
-                }
-            } ?: Log.w(TAG, "GitHub refresh timed out; using what is cached")
+            refreshTags(installed, networkBudgetMs)
 
             return installed.mapNotNull { (repo, pkg) ->
                 // Installed version: saved tag, else the version stamped inside the installed APK

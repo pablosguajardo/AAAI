@@ -248,12 +248,36 @@ class GithubSearchActivity : AppCompatActivity() {
         if (dbReady) refreshInstallStates()
         // Periodic background check (no extra permission); no-op if already scheduled
         UpdateCheckJobService.schedule(this)
+        refreshLatestTagsInBackground()
         // A mandatory update must stay on screen: show it again if the user came back without updating
         val pending = pendingUpdate
         if (pending != null && pending.mandatory &&
             updateDialog?.isShowing != true && installDialog?.isShowing != true
         ) {
             showUpdateDialog(pending)
+        }
+    }
+
+    private var refreshingTags = false
+
+    /**
+     * Refreshes the latest known version of the installed apps (GitHub, 24 h disk cache; no
+     * notification, independent of Android Auto) and then recomputes the list so "Update" shows up.
+     */
+    private fun refreshLatestTagsInBackground() {
+        if (refreshingTags) return
+        refreshingTags = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    com.aaai.app.auto.AutoUpdateNotifier(this@GithubSearchActivity).refreshLatestTags()
+                }
+                if (dbReady) refreshInstallStates()
+            } catch (e: Exception) {
+                Log.w(TAG, "Latest tags refresh failed: ${e.message}")
+            } finally {
+                refreshingTags = false
+            }
         }
     }
 

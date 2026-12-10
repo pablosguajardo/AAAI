@@ -71,7 +71,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="Without this step, apps may fail to install on some devices."
+                android:text="Without this step, applications might not install on some Android devices running versions earlier than 15."
                 android:textColor="#CCCCCC"
                 android:textSize="14sp" />
 
