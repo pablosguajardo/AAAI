@@ -73,7 +73,7 @@
             "downloadUrl": "https://github.com/pablosguajardo/AAApps/raw/refs/heads/master/local_video_player.0.3.1.3.apk"
         },
 		{
-            "appId": "",
+            "appId": "Tetris3D",
             "appName": "Tetris 3D",
             "packageName": "ar.com.solucionespsg.cubos3d",
             "description": "Tetris 3D 3.0.2",
@@ -172,6 +172,15 @@
             "sourceType": "GITHUB_RELEASE",
             "category": "MULTIMEDIA",
             "githubRepo": "begati/yt-auto"
+        },
+        {
+            "appId": "aavod",
+            "appName": "AA Video On Demand",
+            "packageName": "ar.com.psg.video",
+            "iconUrl": "",
+            "sourceType": "GITHUB_RELEASE",
+            "category": "MULTIMEDIA",
+            "githubRepo": "pablosguajardo/AAVOD"
         },
         {
             "appId": "",
