@@ -228,14 +228,14 @@
             "githubRepo": "seinist/youtube-companion"
         },
         {
-            "appId": "aabrowserIt",
-            "appName": "AA Browser CarWeb",
+            "appId": "CarWeb",
+            "appName": "CarWeb",
             "packageName": "com.fcaronte.aabrowser",
             "description": "Browse the web on Android Auto.",
-            "iconUrl": "https://raw.githubusercontent.com/fcaronte/AABrowser/refs/heads/main/browser/src/main/ic_launcher-playstore.png",
+            "iconUrl": "https://raw.githubusercontent.com/fcaronte/CarWeb/refs/heads/main/browser/src/main/ic_launcher-playstore.png",
             "sourceType": "GITHUB_RELEASE",
             "category": "UTILITIES",
-            "githubRepo": "fcaronte/AABrowser"
+            "githubRepo": "fcaronte/CarWeb"
         },
         {
             "appId": "Fermata-Xtream",
